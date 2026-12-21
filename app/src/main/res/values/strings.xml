@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bento Launcher</string>
+    <string name="accessibility_service_label">Bento Launcher Gestures</string>
+    <string name="accessibility_service_description">Allows double-tapping empty home screen space to lock your screen and swiping down to expand notifications. Bento Launcher never reads screen content.</string>
+</resources>
