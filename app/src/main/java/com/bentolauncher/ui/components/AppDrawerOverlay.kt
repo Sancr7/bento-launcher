@@ -78,7 +78,8 @@ import com.bentolauncher.model.DrawerSortMode
 import com.bentolauncher.ui.theme.bentoGlassTile
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalFoundationApi::class)
+private val DrawerItemShape = RoundedCornerShape(16.dp)
+
 @Composable
 fun AppDrawerOverlay(
     apps: List<AppEntry>,
@@ -91,6 +92,7 @@ fun AppDrawerOverlay(
     themedIcons: Boolean,
     iconPackKey: String,
     showUsageBadges: Boolean,
+    getCachedIcon: (String) -> ImageBitmap?,
     loadIcon: (String) -> ImageBitmap?,
     onSearchQueryChange: (String) -> Unit,
     onWebSearch: (String) -> Unit,
@@ -106,7 +108,6 @@ fun AppDrawerOverlay(
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
 
     var activeScrubLetter by remember { mutableStateOf<Char?>(null) }
 
@@ -131,13 +132,14 @@ fun AppDrawerOverlay(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xE80A0E16))
+            .background(Color(0xF20A0E16))
+            // Block touch events from leaking through to the home screen drag/tap detectors behind the drawer
+            .pointerInput(Unit) {}
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 16.dp)
     ) {
-        // Drag handle / close row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -162,7 +164,6 @@ fun AppDrawerOverlay(
             }
         }
 
-        // Instant Search Box
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchQueryChange,
@@ -216,7 +217,6 @@ fun AppDrawerOverlay(
                 .focusRequester(focusRequester)
         )
 
-        // Filter & Layout Toolbar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -264,7 +264,6 @@ fun AppDrawerOverlay(
             }
         }
 
-        // Main App List / Grid + A-Z Fast-Scrub Rail
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -321,47 +320,21 @@ fun AppDrawerOverlay(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(apps, key = { it.packageName }) { app ->
-                        val usageStr = if (showUsageBadges) UsageTracker.formatUsageDuration(app.usageMillisToday) else ""
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .combinedClickable(
-                                    onClick = { onAppClick(app) },
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onAppLongPress(app)
-                                    }
-                                )
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AppIconImage(
-                                packageName = app.packageName,
-                                label = app.label,
-                                loadIcon = loadIcon,
-                                themedIcons = themedIcons,
-                                iconPackKey = iconPackKey,
-                                size = 40.dp
-                            )
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Text(
-                                text = app.label,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (usageStr.isNotEmpty()) {
-                                Text(
-                                    text = usageStr,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
+                    items(
+                        items = apps,
+                        key = { it.packageName },
+                        contentType = { "drawer_list_app" }
+                    ) { app ->
+                        DrawerListItem(
+                            app = app,
+                            themedIcons = themedIcons,
+                            iconPackKey = iconPackKey,
+                            showUsageBadges = showUsageBadges,
+                            getCachedIcon = getCachedIcon,
+                            loadIcon = loadIcon,
+                            onAppClick = onAppClick,
+                            onAppLongPress = onAppLongPress
+                        )
                     }
                 }
             } else {
@@ -377,43 +350,24 @@ fun AppDrawerOverlay(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(apps, key = { it.packageName }) { app ->
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .combinedClickable(
-                                    onClick = { onAppClick(app) },
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onAppLongPress(app)
-                                    }
-                                )
-                                .padding(vertical = 6.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            AppIconImage(
-                                packageName = app.packageName,
-                                label = app.label,
-                                loadIcon = loadIcon,
-                                themedIcons = themedIcons,
-                                iconPackKey = iconPackKey,
-                                size = 48.dp
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = app.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.92f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                        }
+                    items(
+                        items = apps,
+                        key = { it.packageName },
+                        contentType = { "drawer_grid_app" }
+                    ) { app ->
+                        DrawerGridItem(
+                            app = app,
+                            themedIcons = themedIcons,
+                            iconPackKey = iconPackKey,
+                            getCachedIcon = getCachedIcon,
+                            loadIcon = loadIcon,
+                            onAppClick = onAppClick,
+                            onAppLongPress = onAppLongPress
+                        )
                     }
                 }
             }
 
-            // Right-edge Alphabet Fast-Scrub Rail
             if (sectionIndices.size >= 4) {
                 val letters = remember(sectionIndices) { sectionIndices.keys.toList() }
                 AlphabetScrubBar(
@@ -438,7 +392,6 @@ fun AppDrawerOverlay(
                 )
             }
 
-            // Floating active letter bubble while scrubbing
             activeScrubLetter?.let { letter ->
                 Box(
                     modifier = Modifier
@@ -456,6 +409,110 @@ fun AppDrawerOverlay(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DrawerListItem(
+    app: AppEntry,
+    themedIcons: Boolean,
+    iconPackKey: String,
+    showUsageBadges: Boolean,
+    getCachedIcon: (String) -> ImageBitmap?,
+    loadIcon: (String) -> ImageBitmap?,
+    onAppClick: (AppEntry) -> Unit,
+    onAppLongPress: (AppEntry) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val usageStr = remember(app.usageMillisToday, showUsageBadges) {
+        if (showUsageBadges) UsageTracker.formatUsageDuration(app.usageMillisToday) else ""
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(DrawerItemShape)
+            .combinedClickable(
+                onClick = { onAppClick(app) },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onAppLongPress(app)
+                }
+            )
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AppIconImage(
+            packageName = app.packageName,
+            label = app.label,
+            getCachedIcon = getCachedIcon,
+            loadIcon = loadIcon,
+            themedIcons = themedIcons,
+            iconPackKey = iconPackKey,
+            size = 40.dp
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = app.label,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (usageStr.isNotEmpty()) {
+            Text(
+                text = usageStr,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DrawerGridItem(
+    app: AppEntry,
+    themedIcons: Boolean,
+    iconPackKey: String,
+    getCachedIcon: (String) -> ImageBitmap?,
+    loadIcon: (String) -> ImageBitmap?,
+    onAppClick: (AppEntry) -> Unit,
+    onAppLongPress: (AppEntry) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    Column(
+        modifier = Modifier
+            .clip(DrawerItemShape)
+            .combinedClickable(
+                onClick = { onAppClick(app) },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onAppLongPress(app)
+                }
+            )
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AppIconImage(
+            packageName = app.packageName,
+            label = app.label,
+            getCachedIcon = getCachedIcon,
+            loadIcon = loadIcon,
+            themedIcons = themedIcons,
+            iconPackKey = iconPackKey,
+            size = 48.dp
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = app.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.92f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

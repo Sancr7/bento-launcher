@@ -15,7 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
@@ -36,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bentolauncher.data.SystemStatus
 import com.bentolauncher.data.UsageTracker
-import com.bentolauncher.model.CurrencySnapshot
 import com.bentolauncher.model.WeatherSnapshot
 import com.bentolauncher.ui.theme.bentoGlassTile
 
@@ -48,9 +46,6 @@ fun BentoHeader(
     showWeatherStrip: Boolean,
     weatherCity: String,
     weather: WeatherSnapshot?,
-    showCurrencyStrip: Boolean,
-    baseCurrency: String,
-    currency: CurrencySnapshot?,
     hasUsagePermission: Boolean,
     dynamicUsageRanking: Boolean,
     dismissUsageBanner: Boolean,
@@ -59,7 +54,6 @@ fun BentoHeader(
     onClockClick: () -> Unit,
     onDateClick: () -> Unit,
     onWeatherClick: () -> Unit,
-    onCurrencyClick: () -> Unit,
     onRequestUsageAccess: () -> Unit,
     onDismissUsageBanner: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -116,8 +110,7 @@ fun BentoHeader(
         // Signature DotGothic16 digital clock — tapping opens Alarms / Clock
         Row(
             verticalAlignment = Alignment.Bottom,
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 verticalAlignment = Alignment.Bottom,
@@ -167,7 +160,7 @@ fun BentoHeader(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Single-line Weather + Divider + Battery Strip (Android Police Bento layout)
+        // Single-line Weather + Divider + Battery Strip
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -224,70 +217,6 @@ fun BentoHeader(
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.90f)
             )
-        }
-
-        // Live Hourly Currency Converter Strip (1 Base -> 4 target currencies, tap opens Google converter)
-        if (showCurrencyStrip) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .bentoGlassTile(
-                        opacity = glassOpacity,
-                        shape = RoundedCornerShape(16.dp)
-                    )
-                    .clickable(onClick = onCurrencyClick)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CurrencyExchange,
-                    contentDescription = "Currency converter",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = "1 ${currency?.baseCurrency ?: baseCurrency}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                val items = currency?.items.orEmpty()
-                if (items.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        items.forEach { item ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = item.code,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                    color = Color.White.copy(alpha = 0.58f),
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = item.formattedValue,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Text(
-                        text = "Tap to open converter · hourly rates",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.65f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
         }
 
         // Optional compact prompt to unlock hourly usage-based Bento auto-sizing

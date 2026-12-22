@@ -40,6 +40,7 @@ fun SearchAndDock(
     glassOpacity: Float,
     themedIcons: Boolean,
     iconPackKey: String,
+    getCachedIcon: (String) -> ImageBitmap?,
     loadIcon: (String) -> ImageBitmap?,
     onSearchBarClick: () -> Unit,
     onVoiceSearchClick: () -> Unit,
@@ -133,6 +134,7 @@ fun SearchAndDock(
                         AppIconImage(
                             packageName = app.packageName,
                             label = app.label,
+                            getCachedIcon = getCachedIcon,
                             loadIcon = loadIcon,
                             themedIcons = themedIcons,
                             iconPackKey = iconPackKey,

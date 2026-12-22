@@ -173,11 +173,6 @@ object LauncherSystemActions {
         openWebSearch(context, "weather $city")
     }
 
-    fun openCurrencyConverter(context: Context, baseCurrency: String, firstTarget: String) {
-        val target = firstTarget.ifBlank { "EUR" }
-        openWebSearch(context, "1 $baseCurrency to $target")
-    }
-
     fun lockScreenOrPrompt(context: Context) {
         if (!BentoAccessibilityService.lockScreen()) {
             Toast.makeText(

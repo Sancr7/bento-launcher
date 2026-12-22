@@ -9,7 +9,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,6 +26,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private val MonochromeColorFilter = ColorFilter.colorMatrix(
+    ColorMatrix().apply { setToSaturation(0.08f) }
+)
+
 @Composable
 fun AppIconImage(
     packageName: String,
@@ -29,51 +37,70 @@ fun AppIconImage(
     loadIcon: (String) -> ImageBitmap?,
     themedIcons: Boolean,
     iconPackKey: String = "",
+    getCachedIcon: ((String) -> ImageBitmap?)? = null,
     size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
-    val iconState = produceState<ImageBitmap?>(
-        initialValue = null,
-        key1 = packageName,
-        key2 = iconPackKey
-    ) {
-        value = withContext(Dispatchers.IO) { loadIcon(packageName) }
+    // Immediate synchronous memory cache hit avoids placeholder flicker & extra recompositions during scroll
+    val cachedInitial = remember(packageName, iconPackKey) {
+        getCachedIcon?.invoke(packageName)
+    }
+    var icon by remember(packageName, iconPackKey) {
+        mutableStateOf(cachedInitial)
     }
 
-    val icon = iconState.value
-    val monochromeFilter = if (themedIcons) {
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.08f) })
+    if (icon == null) {
+        LaunchedEffect(packageName, iconPackKey) {
+            val loaded = withContext(Dispatchers.IO) { loadIcon(packageName) }
+            if (loaded != null) {
+                icon = loaded
+            }
+        }
+    }
+
+    val shape = remember(themedIcons, size) {
+        if (themedIcons) CircleShape else RoundedCornerShape(size * 0.28f)
+    }
+
+    val currentIcon = icon
+    if (currentIcon != null && !themedIcons) {
+        Image(
+            bitmap = currentIcon,
+            contentDescription = label,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .size(size)
+                .clip(shape)
+        )
     } else {
-        null
-    }
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(if (themedIcons) CircleShape else RoundedCornerShape(size * 0.28f))
-            .background(
-                if (themedIcons) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.20f)
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (icon != null) {
-            Image(
-                bitmap = icon,
-                contentDescription = label,
-                contentScale = ContentScale.Crop,
-                colorFilter = monochromeFilter,
-                modifier = Modifier.size(if (themedIcons) size * 0.72f else size)
-            )
-        } else {
-            Text(
-                text = label.firstOrNull()?.uppercase() ?: "?",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(shape)
+                .background(
+                    if (themedIcons) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.20f)
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (currentIcon != null) {
+                Image(
+                    bitmap = currentIcon,
+                    contentDescription = label,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = MonochromeColorFilter,
+                    modifier = Modifier.size(size * 0.72f)
+                )
+            } else {
+                Text(
+                    text = label.firstOrNull()?.uppercase() ?: "?",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
         }
     }
 }

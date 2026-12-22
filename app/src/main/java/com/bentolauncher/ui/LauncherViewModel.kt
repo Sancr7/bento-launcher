@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bentolauncher.data.AppCatalogRepository
-import com.bentolauncher.data.CurrencyRepository
 import com.bentolauncher.data.LauncherPreferencesRepository
 import com.bentolauncher.data.SearchEngine
 import com.bentolauncher.data.SystemStatus
@@ -15,7 +14,6 @@ import com.bentolauncher.data.UsageTracker
 import com.bentolauncher.data.WeatherRepository
 import com.bentolauncher.model.AppEntry
 import com.bentolauncher.model.BentoSlot
-import com.bentolauncher.model.CurrencySnapshot
 import com.bentolauncher.model.DrawerSortMode
 import com.bentolauncher.model.IconPackInfo
 import com.bentolauncher.model.LauncherPrefs
@@ -44,7 +42,6 @@ data class LauncherUiState(
     val prefs: LauncherPrefs = LauncherPrefs(),
     val systemStatus: SystemStatus = SystemStatus(),
     val weather: WeatherSnapshot? = null,
-    val currency: CurrencySnapshot? = null,
     val searchQuery: String = "",
     val hasUsagePermission: Boolean = false,
     val totalScreenTimeTodayMs: Long = 0L
@@ -54,7 +51,6 @@ private data class LiveFeedsBundle(
     val usageMap: Map<String, Long>,
     val hasUsagePermission: Boolean,
     val weather: WeatherSnapshot?,
-    val currency: CurrencySnapshot?,
     val iconPacks: List<IconPackInfo>
 )
 
@@ -66,13 +62,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val usageTracker = UsageTracker(appContext)
     private val statusProvider = SystemStatusProvider(appContext)
     private val weatherRepo = WeatherRepository(appContext)
-    private val currencyRepo = CurrencyRepository(appContext)
 
     private val searchQuery = MutableStateFlow("")
     private val usageByPackage = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val hasUsagePermission = MutableStateFlow(false)
     private val weatherState = MutableStateFlow<WeatherSnapshot?>(null)
-    private val currencyState = MutableStateFlow<CurrencySnapshot?>(null)
 
     @Volatile
     private var latestPrefs: LauncherPrefs = LauncherPrefs()
@@ -81,10 +75,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         usageByPackage,
         hasUsagePermission,
         weatherState,
-        currencyState,
         catalogRepo.iconPacks
-    ) { usage, perm, weather, currency, packs ->
-        LiveFeedsBundle(usage, perm, weather, currency, packs)
+    ) { usage, perm, weather, packs ->
+        LiveFeedsBundle(usage, perm, weather, packs)
     }
 
     val uiState: StateFlow<LauncherUiState> = combine(
@@ -154,7 +147,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             prefs = prefs,
             systemStatus = status,
             weather = feeds.weather,
-            currency = feeds.currency,
             searchQuery = query,
             hasUsagePermission = feeds.hasUsagePermission,
             totalScreenTimeTodayMs = totalUsage
@@ -169,7 +161,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         catalogRepo.startObserving()
         refreshUsageStats(forceRefresh = true)
 
-        // Observe weather settings changes
         viewModelScope.launch {
             prefsRepo.prefsFlow
                 .map { Triple(it.showWeatherStrip, it.weatherCity, it.useFahrenheit) }
@@ -179,20 +170,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         refreshWeather(city, useF, forceRefresh = false)
                     } else {
                         weatherState.value = null
-                    }
-                }
-        }
-
-        // Observe currency settings changes
-        viewModelScope.launch {
-            prefsRepo.prefsFlow
-                .map { Triple(it.showCurrencyStrip, it.baseCurrency, it.targetCurrencies) }
-                .distinctUntilChanged()
-                .collectLatest { (show, base, targets) ->
-                    if (show && targets.isNotEmpty()) {
-                        refreshCurrency(base, targets, forceRefresh = false)
-                    } else {
-                        currencyState.value = null
                     }
                 }
         }
@@ -208,9 +185,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val prefs = latestPrefs
         if (prefs.showWeatherStrip && prefs.weatherCity.isNotBlank()) {
             refreshWeather(prefs.weatherCity, prefs.useFahrenheit, forceRefresh = false)
-        }
-        if (prefs.showCurrencyStrip && prefs.targetCurrencies.isNotEmpty()) {
-            refreshCurrency(prefs.baseCurrency, prefs.targetCurrencies, forceRefresh = false)
         }
     }
 
@@ -236,15 +210,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun refreshCurrency(
-        base: String = latestPrefs.baseCurrency,
-        targets: List<String> = latestPrefs.targetCurrencies,
-        forceRefresh: Boolean = true
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            currencyState.value = currencyRepo.getRates(base, targets, forceRefresh = forceRefresh)
-        }
-    }
+    fun getCachedAppIcon(packageName: String): ImageBitmap? = catalogRepo.getCachedIcon(packageName)
 
     fun loadAppIcon(packageName: String): ImageBitmap? = catalogRepo.loadIcon(packageName)
 
@@ -332,18 +298,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setUseFahrenheit(useFahrenheit: Boolean) {
         viewModelScope.launch { prefsRepo.setUseFahrenheit(useFahrenheit) }
-    }
-
-    fun setShowCurrencyStrip(show: Boolean) {
-        viewModelScope.launch { prefsRepo.setShowCurrencyStrip(show) }
-    }
-
-    fun setBaseCurrency(code: String) {
-        viewModelScope.launch { prefsRepo.setBaseCurrency(code) }
-    }
-
-    fun setTargetCurrencies(codes: List<String>) {
-        viewModelScope.launch { prefsRepo.setTargetCurrencies(codes) }
     }
 
     fun setQuickAction(label: String, packageName: String) {

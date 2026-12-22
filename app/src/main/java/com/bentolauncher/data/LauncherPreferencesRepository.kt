@@ -41,9 +41,6 @@ class LauncherPreferencesRepository(private val context: Context) {
         val SHOW_WEATHER_STRIP = booleanPreferencesKey("show_weather_strip")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
         val USE_FAHRENHEIT = booleanPreferencesKey("use_fahrenheit")
-        val SHOW_CURRENCY_STRIP = booleanPreferencesKey("show_currency_strip")
-        val BASE_CURRENCY = stringPreferencesKey("base_currency")
-        val TARGET_CURRENCIES = stringPreferencesKey("target_currencies")
         val WIDGET_IDS = stringPreferencesKey("widget_ids")
         val WIDGET_HEIGHTS = stringPreferencesKey("widget_heights_dp")
         val QUICK_ACTION_LABEL = stringPreferencesKey("quick_action_label")
@@ -52,10 +49,6 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
 
     val prefsFlow: Flow<LauncherPrefs> = context.launcherDataStore.data.map { prefs ->
-        val decodedTargets = decodeList(prefs[Keys.TARGET_CURRENCIES])
-            .takeIf { it.isNotEmpty() }
-            ?: DEFAULT_TARGET_CURRENCIES
-
         LauncherPrefs(
             initialized = prefs[Keys.INITIALIZED] ?: false,
             userName = prefs[Keys.USER_NAME] ?: "",
@@ -79,9 +72,6 @@ class LauncherPreferencesRepository(private val context: Context) {
             showWeatherStrip = prefs[Keys.SHOW_WEATHER_STRIP] ?: true,
             weatherCity = prefs[Keys.WEATHER_CITY]?.ifBlank { "Bengaluru" } ?: "Bengaluru",
             useFahrenheit = prefs[Keys.USE_FAHRENHEIT] ?: false,
-            showCurrencyStrip = prefs[Keys.SHOW_CURRENCY_STRIP] ?: true,
-            baseCurrency = prefs[Keys.BASE_CURRENCY]?.ifBlank { "USD" } ?: "USD",
-            targetCurrencies = decodedTargets.take(MAX_TARGET_CURRENCIES),
             widgetIds = decodeIntList(prefs[Keys.WIDGET_IDS]),
             widgetHeightsDp = decodeIntMap(prefs[Keys.WIDGET_HEIGHTS]),
             quickActionLabel = prefs[Keys.QUICK_ACTION_LABEL] ?: "Quick Action",
@@ -209,24 +199,6 @@ class LauncherPreferencesRepository(private val context: Context) {
         context.launcherDataStore.edit { it[Keys.USE_FAHRENHEIT] = useFahrenheit }
     }
 
-    suspend fun setShowCurrencyStrip(show: Boolean) {
-        context.launcherDataStore.edit { it[Keys.SHOW_CURRENCY_STRIP] = show }
-    }
-
-    suspend fun setBaseCurrency(code: String) {
-        context.launcherDataStore.edit { it[Keys.BASE_CURRENCY] = code.trim().uppercase().take(3) }
-    }
-
-    suspend fun setTargetCurrencies(codes: List<String>) {
-        context.launcherDataStore.edit { prefs ->
-            val cleaned = codes.map { it.trim().uppercase() }
-                .filter { it.length == 3 }
-                .distinct()
-                .take(MAX_TARGET_CURRENCIES)
-            prefs[Keys.TARGET_CURRENCIES] = encodeList(cleaned.ifEmpty { DEFAULT_TARGET_CURRENCIES })
-        }
-    }
-
     suspend fun setQuickAction(label: String, packageName: String) {
         context.launcherDataStore.edit { prefs ->
             prefs[Keys.QUICK_ACTION_LABEL] = label.trim().ifEmpty { "Quick Action" }.take(24)
@@ -272,8 +244,6 @@ class LauncherPreferencesRepository(private val context: Context) {
     companion object {
         const val MAX_HOME_APPS = 12 // 2 Large + 4 Medium + 6 Small
         const val MAX_DOCK_APPS = 6
-        const val MAX_TARGET_CURRENCIES = 4
-        val DEFAULT_TARGET_CURRENCIES = listOf("INR", "EUR", "GBP", "JPY")
         private const val DELIMITER = "\u001F"
 
         private fun encodeList(items: List<String>): String = items.joinToString(DELIMITER)

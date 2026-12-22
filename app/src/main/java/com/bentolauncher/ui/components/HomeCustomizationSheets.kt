@@ -164,7 +164,7 @@ fun HomeCustomizationSheet(
             MenuActionRow(
                 icon = Icons.Rounded.Settings,
                 label = "Bento Launcher Settings",
-                subtitle = "Weather, currency rates, usage ranking, gestures, clock",
+                subtitle = "Weather, usage ranking, icon packs, gestures, clock",
                 onClick = {
                     onDismiss()
                     onOpenSettings()
@@ -374,10 +374,6 @@ fun BentoSettingsSheet(
     onSetWeatherCity: (String) -> Unit,
     onSetUseFahrenheit: (Boolean) -> Unit,
     onRefreshWeatherNow: () -> Unit,
-    onSetShowCurrencyStrip: (Boolean) -> Unit,
-    onOpenBaseCurrencyPicker: () -> Unit,
-    onOpenTargetCurrencyPicker: () -> Unit,
-    onRefreshCurrencyNow: () -> Unit,
     onOpenIconPackPicker: () -> Unit,
     onSetDynamicUsageRanking: (Boolean) -> Unit,
     onRefreshUsageNow: () -> Unit,
@@ -516,42 +512,6 @@ fun BentoSettingsSheet(
                         }
                     )
                 }
-            }
-
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-
-            // Live Currency Converter Strip
-            SettingToggleRow(
-                title = "Live currency converter strip",
-                subtitle = "Hourly rates for 160+ currencies (tap opens Google converter)",
-                checked = prefs.showCurrencyStrip,
-                onCheckedChange = onSetShowCurrencyStrip
-            )
-            if (prefs.showCurrencyStrip) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = true,
-                        onClick = onOpenBaseCurrencyPicker,
-                        label = { Text("Base: ${prefs.baseCurrency}") }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = onOpenTargetCurrencyPicker,
-                        label = { Text("Targets: ${prefs.targetCurrencies.joinToString("/")}") }
-                    )
-                }
-                FilterChip(
-                    selected = false,
-                    onClick = onRefreshCurrencyNow,
-                    label = { Text("Refresh rates now") },
-                    leadingIcon = {
-                        androidx.compose.material3.Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.width(16.dp)
-                        )
-                    }
-                )
             }
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.10f))

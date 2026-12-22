@@ -4,7 +4,9 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -61,7 +63,6 @@ import com.bentolauncher.ui.components.BentoAppGrid
 import com.bentolauncher.ui.components.BentoHeader
 import com.bentolauncher.ui.components.BentoSettingsSheet
 import com.bentolauncher.ui.components.BentoWidgetsSection
-import com.bentolauncher.ui.components.CurrencyPickerSheet
 import com.bentolauncher.ui.components.HiddenAppsSheet
 import com.bentolauncher.ui.components.HomeCustomizationSheet
 import com.bentolauncher.ui.components.IconPackPickerSheet
@@ -110,6 +111,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        configureHighRefreshRate()
         widgetHost = LauncherAppWidgetHost(applicationContext)
 
         setContent {
@@ -134,12 +136,51 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        configureHighRefreshRate()
         viewModel.onResumeLauncher()
     }
 
     override fun onStop() {
         super.onStop()
         widgetHost.stopListening()
+    }
+
+    /**
+     * Requests the highest supported refresh rate mode (90Hz / 120Hz / 144Hz) matching
+     * the current display resolution so OEM/LTPO displays don't throttle the launcher to 60Hz.
+     */
+    private fun configureHighRefreshRate() {
+        runCatching {
+            val activeDisplay: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            }
+            activeDisplay ?: return
+            val currentMode = activeDisplay.mode
+            val bestMode = activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: return
+
+            val attrs = window.attributes
+            var updated = false
+            if (attrs.preferredDisplayModeId != bestMode.modeId) {
+                attrs.preferredDisplayModeId = bestMode.modeId
+                updated = true
+            }
+            if (attrs.preferredRefreshRate != bestMode.refreshRate) {
+                attrs.preferredRefreshRate = bestMode.refreshRate
+                updated = true
+            }
+            if (updated) {
+                window.attributes = attrs
+            }
+        }
     }
 
     private fun startWidgetAddition(item: WidgetProviderItem) {
@@ -205,8 +246,11 @@ private fun BentoLauncherRoot(
     var showManageHomeApps by remember { mutableStateOf(false) }
     var showHiddenApps by remember { mutableStateOf(false) }
     var showIconPackPicker by remember { mutableStateOf(false) }
-    var currencyPickerMode by remember { mutableStateOf<Boolean?>(null) } // true = base, false = targets
     var showSettings by remember { mutableStateOf(false) }
+
+    // Stable function references so LazyGrid/LazyColumn items skip recomposition during scroll
+    val getCachedIcon = remember(viewModel) { viewModel::getCachedAppIcon }
+    val loadIcon = remember(viewModel) { viewModel::loadAppIcon }
 
     val activeIconPackLabel = remember(uiState.prefs.iconPackPackage, uiState.installedIconPacks) {
         if (uiState.prefs.iconPackPackage.isEmpty()) {
@@ -221,7 +265,6 @@ private fun BentoLauncherRoot(
     BackHandler(enabled = true) {
         when {
             contextMenuApp != null -> contextMenuApp = null
-            currencyPickerMode != null -> currencyPickerMode = null
             showIconPackPicker -> showIconPackPicker = false
             showSettings -> showSettings = false
             showWidgetPicker -> showWidgetPicker = false
@@ -241,6 +284,17 @@ private fun BentoLauncherRoot(
         drawerVisible = true
     }
 
+    val onLaunchFromDrawer = remember(context, viewModel) {
+        { app: AppEntry ->
+            LauncherSystemActions.launchApp(context, app)
+            drawerVisible = false
+            viewModel.clearSearchQuery()
+        }
+    }
+    val onLongPressApp = remember {
+        { app: AppEntry -> contextMenuApp = app }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -253,54 +307,58 @@ private fun BentoLauncherRoot(
                     )
                 )
             )
-            .pointerInput(uiState.prefs.swipeDownAction, widgetEditMode) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        LauncherSystemActions.lockScreenOrPrompt(context)
-                    },
-                    onLongPress = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (widgetEditMode) {
-                            widgetEditMode = false
-                        } else {
-                            showHomeMenu = true
-                        }
-                    }
-                )
-            }
-            .pointerInput(uiState.prefs.swipeDownAction) {
-                var dragX = 0f
-                var dragY = 0f
-                var handled = false
-                detectDragGestures(
-                    onDragStart = {
-                        dragX = 0f
-                        dragY = 0f
-                        handled = false
-                    },
-                    onDrag = { _, dragAmount ->
-                        dragX += dragAmount.x
-                        dragY += dragAmount.y
-                        if (!handled) {
-                            val threshold = 92f
-                            if (abs(dragY) > abs(dragX) && abs(dragY) > threshold) {
-                                handled = true
-                                if (dragY < 0f) {
-                                    openDrawer(focusSearch = false)
-                                } else {
-                                    when (uiState.prefs.swipeDownAction) {
-                                        SwipeDownAction.SEARCH -> openDrawer(focusSearch = true)
-                                        SwipeDownAction.NOTIFICATIONS ->
-                                            LauncherSystemActions.expandNotificationShade(context)
-                                    }
-                                }
-                            } else if (abs(dragX) > abs(dragY) && dragX > threshold * 1.25f) {
-                                handled = true
-                                LauncherSystemActions.openGoogleDiscoverOrSearch(context)
+            .pointerInput(uiState.prefs.swipeDownAction, widgetEditMode, drawerVisible) {
+                if (!drawerVisible) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            LauncherSystemActions.lockScreenOrPrompt(context)
+                        },
+                        onLongPress = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (widgetEditMode) {
+                                widgetEditMode = false
+                            } else {
+                                showHomeMenu = true
                             }
                         }
-                    }
-                )
+                    )
+                }
+            }
+            .pointerInput(uiState.prefs.swipeDownAction, drawerVisible) {
+                if (!drawerVisible) {
+                    var dragX = 0f
+                    var dragY = 0f
+                    var handled = false
+                    detectDragGestures(
+                        onDragStart = {
+                            dragX = 0f
+                            dragY = 0f
+                            handled = false
+                        },
+                        onDrag = { _, dragAmount ->
+                            dragX += dragAmount.x
+                            dragY += dragAmount.y
+                            if (!handled) {
+                                val threshold = 92f
+                                if (abs(dragY) > abs(dragX) && abs(dragY) > threshold) {
+                                    handled = true
+                                    if (dragY < 0f) {
+                                        openDrawer(focusSearch = false)
+                                    } else {
+                                        when (uiState.prefs.swipeDownAction) {
+                                            SwipeDownAction.SEARCH -> openDrawer(focusSearch = true)
+                                            SwipeDownAction.NOTIFICATIONS ->
+                                                LauncherSystemActions.expandNotificationShade(context)
+                                        }
+                                    }
+                                } else if (abs(dragX) > abs(dragY) && dragX > threshold * 1.25f) {
+                                    handled = true
+                                    LauncherSystemActions.openGoogleDiscoverOrSearch(context)
+                                }
+                            }
+                        }
+                    )
+                }
             }
     ) {
         Column(
@@ -324,9 +382,6 @@ private fun BentoLauncherRoot(
                     showWeatherStrip = uiState.prefs.showWeatherStrip,
                     weatherCity = uiState.prefs.weatherCity,
                     weather = uiState.weather,
-                    showCurrencyStrip = uiState.prefs.showCurrencyStrip,
-                    baseCurrency = uiState.prefs.baseCurrency,
-                    currency = uiState.currency,
                     hasUsagePermission = uiState.hasUsagePermission,
                     dynamicUsageRanking = uiState.prefs.dynamicUsageRanking,
                     dismissUsageBanner = uiState.prefs.dismissUsageBanner,
@@ -338,13 +393,6 @@ private fun BentoLauncherRoot(
                         LauncherSystemActions.openWeatherApp(
                             context,
                             uiState.weather?.cityName ?: uiState.prefs.weatherCity
-                        )
-                    },
-                    onCurrencyClick = {
-                        LauncherSystemActions.openCurrencyConverter(
-                            context,
-                            uiState.prefs.baseCurrency,
-                            uiState.prefs.targetCurrencies.firstOrNull() ?: "EUR"
                         )
                     },
                     onRequestUsageAccess = { LauncherSystemActions.openUsageAccessSettings(context) },
@@ -379,9 +427,10 @@ private fun BentoLauncherRoot(
                     themedIcons = uiState.prefs.themedIcons,
                     iconPackKey = uiState.prefs.iconPackPackage,
                     showUsageBadges = uiState.prefs.showUsageBadges,
-                    loadIcon = { pkg -> viewModel.loadAppIcon(pkg) },
+                    getCachedIcon = getCachedIcon,
+                    loadIcon = loadIcon,
                     onAppClick = { app -> LauncherSystemActions.launchApp(context, app) },
-                    onAppLongPress = { app -> contextMenuApp = app },
+                    onAppLongPress = onLongPressApp,
                     onQuickActionClick = {
                         uiState.quickActionApp?.let { LauncherSystemActions.launchApp(context, it) }
                     },
@@ -399,12 +448,13 @@ private fun BentoLauncherRoot(
                 glassOpacity = uiState.prefs.glassOpacity,
                 themedIcons = uiState.prefs.themedIcons,
                 iconPackKey = uiState.prefs.iconPackPackage,
-                loadIcon = { pkg -> viewModel.loadAppIcon(pkg) },
+                getCachedIcon = getCachedIcon,
+                loadIcon = loadIcon,
                 onSearchBarClick = { openDrawer(focusSearch = true) },
                 onVoiceSearchClick = { LauncherSystemActions.openVoiceSearch(context) },
                 onOpenDrawerClick = { openDrawer(focusSearch = false) },
                 onDockAppClick = { app -> LauncherSystemActions.launchApp(context, app) },
-                onDockAppLongPress = { app -> contextMenuApp = app }
+                onDockAppLongPress = onLongPressApp
             )
         }
 
@@ -430,7 +480,8 @@ private fun BentoLauncherRoot(
                 themedIcons = uiState.prefs.themedIcons,
                 iconPackKey = uiState.prefs.iconPackPackage,
                 showUsageBadges = uiState.prefs.showUsageBadges,
-                loadIcon = { pkg -> viewModel.loadAppIcon(pkg) },
+                getCachedIcon = getCachedIcon,
+                loadIcon = loadIcon,
                 onSearchQueryChange = { viewModel.updateSearchQuery(it) },
                 onWebSearch = { q ->
                     LauncherSystemActions.openWebSearch(context, q)
@@ -447,12 +498,8 @@ private fun BentoLauncherRoot(
                     viewModel.setDrawerSortMode(next)
                 },
                 onOpenHiddenApps = { showHiddenApps = true },
-                onAppClick = { app ->
-                    LauncherSystemActions.launchApp(context, app)
-                    drawerVisible = false
-                    viewModel.clearSearchQuery()
-                },
-                onAppLongPress = { app -> contextMenuApp = app },
+                onAppClick = onLaunchFromDrawer,
+                onAppLongPress = onLongPressApp,
                 onClose = {
                     drawerVisible = false
                     viewModel.clearSearchQuery()
@@ -468,7 +515,7 @@ private fun BentoLauncherRoot(
             isInDock = app.packageName in uiState.prefs.dockPackages,
             isHidden = app.packageName in uiState.prefs.hiddenPackages,
             themedIcons = uiState.prefs.themedIcons,
-            loadIcon = { pkg -> viewModel.loadAppIcon(pkg) },
+            loadIcon = loadIcon,
             onTogglePinHome = { viewModel.togglePinHome(app.packageName) },
             onToggleDock = { viewModel.toggleDockApp(app.packageName) },
             onSetQuickAction = { viewModel.setQuickAction("+ ${app.label}", app.packageName) },
@@ -509,7 +556,7 @@ private fun BentoLauncherRoot(
             allApps = uiState.allApps.filterNot { it.packageName in uiState.prefs.hiddenPackages },
             initialPinnedPackages = uiState.prefs.pinnedHomePackages,
             themedIcons = uiState.prefs.themedIcons,
-            loadIcon = { pkg -> viewModel.loadAppIcon(pkg) },
+            loadIcon = loadIcon,
             onSave = { selected -> viewModel.setPinnedHomePackages(selected) },
             onDismiss = { showManageHomeApps = false }
         )
@@ -519,7 +566,7 @@ private fun BentoLauncherRoot(
         HiddenAppsSheet(
             hiddenApps = uiState.hiddenApps,
             themedIcons = uiState.prefs.themedIcons,
-            loadIcon = { pkg -> viewModel.loadAppIcon(pkg) },
+            loadIcon = loadIcon,
             onUnhide = { pkg -> viewModel.toggleHiddenApp(pkg) },
             onDismiss = { showHiddenApps = false }
         )
@@ -529,20 +576,10 @@ private fun BentoLauncherRoot(
         IconPackPickerSheet(
             installedPacks = uiState.installedIconPacks,
             selectedPackPackage = uiState.prefs.iconPackPackage,
-            loadIcon = { pkg -> viewModel.loadAppIcon(pkg) },
+            getCachedIcon = getCachedIcon,
+            loadIcon = loadIcon,
             onSelectPack = { pkg -> viewModel.setIconPackPackage(pkg) },
             onDismiss = { showIconPackPicker = false }
-        )
-    }
-
-    currencyPickerMode?.let { isBaseMode ->
-        CurrencyPickerSheet(
-            selectBaseMode = isBaseMode,
-            initialBase = uiState.prefs.baseCurrency,
-            initialTargets = uiState.prefs.targetCurrencies,
-            onSaveBase = { code -> viewModel.setBaseCurrency(code) },
-            onSaveTargets = { codes -> viewModel.setTargetCurrencies(codes) },
-            onDismiss = { currencyPickerMode = null }
         )
     }
 
@@ -556,10 +593,6 @@ private fun BentoLauncherRoot(
             onSetWeatherCity = { viewModel.setWeatherCity(it) },
             onSetUseFahrenheit = { viewModel.setUseFahrenheit(it) },
             onRefreshWeatherNow = { viewModel.refreshWeather(forceRefresh = true) },
-            onSetShowCurrencyStrip = { viewModel.setShowCurrencyStrip(it) },
-            onOpenBaseCurrencyPicker = { currencyPickerMode = true },
-            onOpenTargetCurrencyPicker = { currencyPickerMode = false },
-            onRefreshCurrencyNow = { viewModel.refreshCurrency(forceRefresh = true) },
             onOpenIconPackPicker = { showIconPackPicker = true },
             onSetDynamicUsageRanking = { viewModel.setDynamicUsageRanking(it) },
             onRefreshUsageNow = { viewModel.refreshUsageStats(forceRefresh = true) },

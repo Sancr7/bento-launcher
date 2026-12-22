@@ -56,19 +56,6 @@ data class WeatherSnapshot(
 }
 
 @Immutable
-data class CurrencyConversionItem(
-    val code: String,
-    val formattedValue: String
-)
-
-@Immutable
-data class CurrencySnapshot(
-    val baseCurrency: String,
-    val items: List<CurrencyConversionItem>,
-    val fetchedAtMillis: Long
-)
-
-@Immutable
 data class IconPackInfo(
     val packageName: String,
     val label: String
@@ -94,9 +81,6 @@ data class LauncherPrefs(
     val showWeatherStrip: Boolean = true,
     val weatherCity: String = "Bengaluru",
     val useFahrenheit: Boolean = false,
-    val showCurrencyStrip: Boolean = true,
-    val baseCurrency: String = "USD",
-    val targetCurrencies: List<String> = listOf("INR", "EUR", "GBP", "JPY"),
     val widgetIds: List<Int> = emptyList(),
     val widgetHeightsDp: Map<Int, Int> = emptyMap(),
     val quickActionLabel: String = "Quick Action",

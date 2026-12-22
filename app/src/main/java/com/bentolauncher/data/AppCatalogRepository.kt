@@ -2,6 +2,7 @@ package com.bentolauncher.data
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -12,12 +13,16 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.bentolauncher.model.AppEntry
+import com.bentolauncher.model.IconPackInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 class AppCatalogRepository(
     private val context: Context,
@@ -27,15 +32,20 @@ class AppCatalogRepository(
         context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
     private val iconPackManager = IconPackManager(context)
 
-    private val iconCache = LruCache<String, ImageBitmap>(200)
+    // Large cache so scrolling through 200-400 apps never evicts or re-decodes icons
+    private val iconCache = LruCache<String, ImageBitmap>(450)
+    private val activityInfoByPackage = ConcurrentHashMap<String, LauncherActivityInfo>()
+    private val activityNameByPackage = ConcurrentHashMap<String, String>()
 
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
     val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
 
-    private val _iconPacks = MutableStateFlow<List<com.bentolauncher.model.IconPackInfo>>(emptyList())
-    val iconPacks: StateFlow<List<com.bentolauncher.model.IconPackInfo>> = _iconPacks.asStateFlow()
+    private val _iconPacks = MutableStateFlow<List<IconPackInfo>>(emptyList())
+    val iconPacks: StateFlow<List<IconPackInfo>> = _iconPacks.asStateFlow()
 
+    @Volatile
     private var activeIconPackPkg: String = ""
+    private var prewarmJob: Job? = null
 
     private val callback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
@@ -80,6 +90,7 @@ class AppCatalogRepository(
     }
 
     fun stopObserving() {
+        prewarmJob?.cancel()
         if (registered) {
             runCatching { launcherApps.unregisterCallback(callback) }
             registered = false
@@ -92,6 +103,7 @@ class AppCatalogRepository(
         activeIconPackPkg = trimmed
         iconPackManager.setActiveIconPack(trimmed)
         iconCache.evictAll()
+        prewarmIcons(_apps.value)
     }
 
     fun refreshApps() {
@@ -101,46 +113,79 @@ class AppCatalogRepository(
                 launcherApps.getActivityList(null, Process.myUserHandle())
             }.getOrNull().orEmpty()
 
+            activityInfoByPackage.clear()
+            activityNameByPackage.clear()
+
             val loaded = activities
                 .filter { it.applicationInfo.packageName != myPackage }
+                .distinctBy { it.applicationInfo.packageName }
                 .map { info ->
+                    val pkg = info.applicationInfo.packageName
+                    val cls = info.componentName.className
+                    activityInfoByPackage[pkg] = info
+                    activityNameByPackage[pkg] = cls
                     val flags = info.applicationInfo.flags
                     val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
                     AppEntry(
-                        packageName = info.applicationInfo.packageName,
-                        activityName = info.componentName.className,
-                        label = info.label.toString().trim().ifEmpty { info.applicationInfo.packageName },
+                        packageName = pkg,
+                        activityName = cls,
+                        label = info.label.toString().trim().ifEmpty { pkg },
                         isSystemApp = isSystem
                     )
                 }
-                .distinctBy { it.packageName }
                 .sortedBy { it.label.lowercase() }
 
             _apps.value = loaded
             _iconPacks.value = iconPackManager.discoverInstalledIconPacks()
+            prewarmIcons(loaded)
         }
     }
 
+    /**
+     * Fast O(1) synchronous memory cache lookup so Compose never flashes placeholders
+     * or spawns coroutines while scrolling cached items.
+     */
+    fun getCachedIcon(packageName: String): ImageBitmap? {
+        return iconCache.get("$activeIconPackPkg|$packageName")
+    }
+
     fun loadIcon(packageName: String): ImageBitmap? {
-        val cacheKey = "$activeIconPackPkg|$packageName"
+        val packSnapshot = activeIconPackPkg
+        val cacheKey = "$packSnapshot|$packageName"
         iconCache.get(cacheKey)?.let { return it }
 
-        val activityName = _apps.value.firstOrNull { it.packageName == packageName }?.activityName ?: ""
-        val customDrawable = if (activeIconPackPkg.isNotEmpty()) {
+        val activityName = activityNameByPackage[packageName] ?: ""
+        val customDrawable = if (packSnapshot.isNotEmpty()) {
             iconPackManager.loadIconFromActivePack(packageName, activityName)
         } else {
             null
         }
 
         val drawable: Drawable = customDrawable ?: runCatching {
-            val activityInfo = launcherApps.getActivityList(packageName, Process.myUserHandle()).firstOrNull()
-            activityInfo?.getBadgedIcon(0) ?: context.packageManager.getApplicationIcon(packageName)
+            val cachedInfo = activityInfoByPackage[packageName]
+            cachedInfo?.getBadgedIcon(0) ?: context.packageManager.getApplicationIcon(packageName)
         }.getOrNull() ?: return null
 
         val bitmap = drawableToBitmap(drawable, ICON_SIZE_PX)
         val imageBitmap = bitmap.asImageBitmap()
         iconCache.put(cacheKey, imageBitmap)
         return imageBitmap
+    }
+
+    /**
+     * Background icon pre-warming so opening & scrolling the app drawer is instant at 120Hz.
+     */
+    private fun prewarmIcons(apps: List<AppEntry>) {
+        if (apps.isEmpty()) return
+        prewarmJob?.cancel()
+        prewarmJob = scope.launch(Dispatchers.IO) {
+            for (app in apps) {
+                if (!isActive) break
+                if (getCachedIcon(app.packageName) == null) {
+                    loadIcon(app.packageName)
+                }
+            }
+        }
     }
 
     private fun evictIconsForPackage(packageName: String) {
@@ -212,6 +257,6 @@ class AppCatalogRepository(
     }
 
     companion object {
-        private const val ICON_SIZE_PX = 144
+        private const val ICON_SIZE_PX = 128
     }
 }
